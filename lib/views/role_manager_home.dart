@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -319,6 +320,9 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
     setState(() {
       _isLoading = true;
       _error = null;
+      _users = [];
+      _groups = [];
+      _groupCatalog = [];
       _selectedUser = null; // Clear selection on refresh
       _selectedUserGroups = []; // Clear groups on refresh
     });
@@ -328,7 +332,10 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
       final connectionError = await _dbService.testConnection();
       if (connectionError != null) {
         if (!mounted) return;
-        await _openConnectionSettings();
+        setState(() => _error = connectionError);
+        await _dbService.resetConnection(force: true);
+        if (!mounted) return;
+        await _openConnectionSettings(initialError: connectionError);
         return;
       }
 
@@ -356,6 +363,7 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
       ).wait;
       final canCreateRole = await _dbService.canCurrentUserCreateRole();
 
+      if (!mounted) return;
       setState(() {
         _savedCategoryTemplates = savedTemplates;
         _users = allRoles.where((r) => r.canLogin).toList();
@@ -366,20 +374,37 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
         _canCreateRole = canCreateRole;
       });
     } catch (e) {
-      setState(() => _error = e.toString());
       if (!mounted) return;
-      await _openConnectionSettings();
+      final errorMessage = _formatError(e);
+      setState(() => _error = errorMessage);
+      await _dbService.resetConnection(force: true);
+      if (!mounted) return;
+      await _openConnectionSettings(initialError: errorMessage);
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
-  Future<void> _openConnectionSettings() async {
+  static String _formatError(Object error) {
+    if (error is ParallelWaitError) {
+      final errors = error.errors;
+      if (errors is (AsyncError?, AsyncError?, AsyncError?, AsyncError?)) {
+        final first = errors.$1 ?? errors.$2 ?? errors.$3 ?? errors.$4;
+        if (first != null) return first.error.toString();
+      }
+    }
+    return error.toString();
+  }
+
+  Future<void> _openConnectionSettings({String? initialError}) async {
     final result = await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (context) => ConnectionSettingsPage(
           dbService: _dbService,
           credentialStorage: _credentialStorage,
+          initialError: initialError,
         ),
       ),
     );

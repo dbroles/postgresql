@@ -164,7 +164,7 @@ void main() {
   });
 
   group('RoleManagerHome Error & Connection Failure Handling', () {
-    testWidgets('navigates to ConnectionSettingsPage on connection failure', (WidgetTester tester) async {
+    testWidgets('navigates to ConnectionSettingsPage on connection failure and surfaces error', (WidgetTester tester) async {
       final fakeDb = FakeDatabaseService(
         testConnectionResult: 'Connection timeout: host unreachable',
       );
@@ -178,9 +178,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(fakeDb.testConnectionCalls, 1);
-      // When connection fails, ConnectionSettingsPage is automatically pushed
+      expect(fakeDb.closeCalls, 1);
+      expect(fakeDb.lastCloseForce, isTrue);
+      // When connection fails, ConnectionSettingsPage is automatically pushed with the error message
       expect(find.byType(ConnectionSettingsPage), findsOneWidget);
       expect(find.text('Connection Settings'), findsOneWidget);
+      expect(find.text('Connection timeout: host unreachable'), findsOneWidget);
     });
 
     testWidgets('shows warning SnackBar and opens settings when superuser is detected', (WidgetTester tester) async {
@@ -226,6 +229,9 @@ void main() {
       // Settle route navigation to ConnectionSettingsPage that opened upon error
       await tester.pumpAndSettle();
       expect(find.byType(ConnectionSettingsPage), findsOneWidget);
+      expect(fakeDb.closeCalls, 1);
+      expect(fakeDb.lastCloseForce, isTrue);
+      expect(find.text('Exception: Catalog query failed'), findsOneWidget);
 
       // Pop ConnectionSettingsPage to return to the home screen
       final NavigatorState navigator = tester.state(find.byType(Navigator));

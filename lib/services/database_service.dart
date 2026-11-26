@@ -144,10 +144,18 @@ class DatabaseService({
   }
 
   Future<void> close({bool force = false}) async {
-    if (_pool != null) {
-      await _pool!.close(force: force);
-      _pool = null;
+    final pool = _pool;
+    _pool = null;
+    if (pool != null) {
+      await pool.close(force: force);
     }
+  }
+
+  /// Closes the underlying connection pool and clears all cached session/catalog data
+  /// so the next operation opens a fresh database session.
+  Future<void> resetConnection({bool force = false}) async {
+    resetCache();
+    await close(force: force);
   }
 
   Future<void> _fetchSessionAndUserInfo({bool forceRefresh = false}) async {
@@ -173,14 +181,18 @@ class DatabaseService({
       ''',
       timeout: const Duration(seconds: 10),
     );
-    if (result.isNotEmpty) {
-      final row = result.first;
-      _cachedCurrentUserOid = row[0] as int;
-      _cachedIsSuperuser = row[1] as bool;
-      _cachedCanCreateRole = row[2] as bool;
-      _cachedClusterName = row[3] as String;
-      _cachedSslStatus = row[4] as bool;
+    if (result.isEmpty) {
+      await resetConnection(force: true);
+      throw StateError(
+        'Connected role "$_username" no longer exists in PostgreSQL. Please reconnect.',
+      );
     }
+    final row = result.first;
+    _cachedCurrentUserOid = row[0] as int;
+    _cachedIsSuperuser = row[1] as bool;
+    _cachedCanCreateRole = row[2] as bool;
+    _cachedClusterName = row[3] as String;
+    _cachedSslStatus = row[4] as bool;
   }
 
   Future<String?> testConnection() async {
@@ -353,8 +365,10 @@ class DatabaseService({
 
   Future<List<PgRole>> _queryRoles({String? name}) async {
     final pool = _getPool();
-    final result = await pool.execute(
-      '''
+    final Result result;
+    try {
+      result = await pool.execute(
+        '''
       WITH me AS (
           SELECT 
               rolcreaterole AS can_create
@@ -432,8 +446,14 @@ class DatabaseService({
       ${name == null ? 'WHERE (is_admin AND NOT is_superuser) OR is_current' : ''}
       ORDER BY is_valid DESC, LOWER(name) ASC
     ''',
-      parameters: name != null ? [name] : null,
-    );
+        parameters: name != null ? [name] : null,
+      );
+    } catch (e) {
+      if (e.toString().contains('unknown (OID=')) {
+        await resetConnection(force: true);
+      }
+      rethrow;
+    }
     return result.map((row) => PgRole.fromRow(row)).toList();
   }
 

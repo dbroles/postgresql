@@ -33,6 +33,7 @@ class FakeDatabaseService extends DatabaseService {
   int fetchGroupsForUserCalls = 0;
   int clearCacheCalls = 0;
   int closeCalls = 0;
+  bool? lastCloseForce;
   int setupRoleAdminCalls = 0;
 
   String? lastSetupAdminName;
@@ -356,5 +357,6 @@ class FakeDatabaseService extends DatabaseService {
   @override
   Future<void> close({bool force = false}) async {
     closeCalls++;
+    lastCloseForce = force;
   }
 }

@@ -309,6 +309,82 @@ void main() {
         isNull,
       );
     });
+
+    testWidgets('Save & Connect closes and resets existing pool even when all connection parameters are unchanged', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final fakeDb = FakeDatabaseService(
+        host: 'localhost',
+        port: 5432,
+        database: 'postgres',
+        username: 'dbroles',
+        password: 'welcome',
+        sslMode: SslMode.disable,
+      );
+      final secureStorage = CredentialStorageService();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConnectionSettingsPage(
+            dbService: fakeDb,
+            credentialStorage: secureStorage,
+            databaseServiceFactory: ({
+              String host = '',
+              int port = 5432,
+              String database = 'postgres',
+              String username = '',
+              String password = '',
+              SslMode sslMode = SslMode.disable,
+            }) =>
+                FakeDatabaseService(
+                  host: host,
+                  port: port,
+                  database: database,
+                  username: username,
+                  password: password,
+                  sslMode: sslMode,
+                  isSuperuserResult: false,
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap Save & Connect without changing any field (e.g. after DROP ROLE + CREATE ROLE dbroles)
+      final saveBtn = find.widgetWithText(ElevatedButton, 'Save & Connect');
+      await tester.ensureVisible(saveBtn);
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+
+      expect(fakeDb.closeCalls, 1);
+      expect(fakeDb.lastCloseForce, isTrue);
+    });
+
+    testWidgets('displays initialError in red when redirected after a connection failure', (WidgetTester tester) async {
+      final fakeDb = FakeDatabaseService(password: 'welcome');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConnectionSettingsPage(
+            dbService: fakeDb,
+            initialError: 'Connected role "dbroles" no longer exists in PostgreSQL. Please reconnect.',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final errorFinder = find.text(
+        'Connected role "dbroles" no longer exists in PostgreSQL. Please reconnect.',
+      );
+      expect(errorFinder, findsOneWidget);
+      final textWidget = tester.widget<Text>(errorFinder);
+      expect(textWidget.style?.color, Colors.red);
+    });
   });
 
   group('ConnectionStatusBar Target Display Tests', () {

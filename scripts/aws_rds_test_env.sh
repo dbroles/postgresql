@@ -58,19 +58,37 @@ require_cmd() {
 }
 
 get_instance_status() {
-  aws rds describe-db-instances \
-    "${REGION_ARGS[@]}" \
+  local output
+  if output=$(aws rds describe-db-instances \
+    ${REGION_ARGS[@]+"${REGION_ARGS[@]}"} \
     --db-instance-identifier "$INSTANCE_ID" \
     --query 'DBInstances[0].DBInstanceStatus' \
-    --output text 2>/dev/null || echo "not-found"
+    --output text 2>&1); then
+    echo "$output"
+  elif [[ "$output" == *"DBInstanceNotFound"* ]]; then
+    echo "not-found"
+  else
+    echo "Error querying RDS instance '$INSTANCE_ID':" >&2
+    echo "$output" >&2
+    return 1
+  fi
 }
 
 get_instance_endpoint() {
-  aws rds describe-db-instances \
-    "${REGION_ARGS[@]}" \
+  local output
+  if output=$(aws rds describe-db-instances \
+    ${REGION_ARGS[@]+"${REGION_ARGS[@]}"} \
     --db-instance-identifier "$INSTANCE_ID" \
     --query 'DBInstances[0].Endpoint.Address' \
-    --output text 2>/dev/null || echo ""
+    --output text 2>&1); then
+    echo "$output"
+  elif [[ "$output" == *"DBInstanceNotFound"* ]]; then
+    echo ""
+  else
+    echo "Error querying RDS endpoint for '$INSTANCE_ID':" >&2
+    echo "$output" >&2
+    return 1
+  fi
 }
 
 ensure_security_group() {

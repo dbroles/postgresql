@@ -2,6 +2,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:user_manager/models/pg_role.dart';
 import 'package:user_manager/services/database_service.dart';
 
+class _TrackingDatabaseService extends DatabaseService {
+  int resetCacheCalls = 0;
+  int closeCalls = 0;
+  bool? lastCloseForce;
+
+  @override
+  void resetCache() {
+    resetCacheCalls++;
+    super.resetCache();
+  }
+
+  @override
+  Future<void> close({bool force = false}) async {
+    closeCalls++;
+    lastCloseForce = force;
+    await super.close(force: force);
+  }
+}
+
 void main() {
   group('PgRole validUntil parsing and formatting', () {
     test('formatDate formats DateTime as YYYY-MM-DD', () {
@@ -143,6 +162,18 @@ void main() {
           throwsArgumentError,
         );
       });
+    });
+  });
+
+  group('DatabaseService Connection Lifecycle', () {
+    test('resetConnection clears cache and closes pool with force flag', () async {
+      final db = _TrackingDatabaseService();
+
+      await db.resetConnection(force: true);
+
+      expect(db.resetCacheCalls, 1);
+      expect(db.closeCalls, 1);
+      expect(db.lastCloseForce, isTrue);
     });
   });
 }

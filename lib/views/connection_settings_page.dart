@@ -65,6 +65,7 @@ class const ConnectionSettingsPage({
   required final DatabaseService dbService,
   final CredentialStorageService? credentialStorage,
   final DatabaseServiceFactory? databaseServiceFactory,
+  final String? initialError,
 }) extends StatefulWidget {
 
   @override
@@ -87,6 +88,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
   List<SavedConnectionProfile> _savedConnections = [];
   
   bool _isTesting = false;
+  bool _isSaving = false;
   String? _testResult;
   bool _testSuccess = false;
 
@@ -100,6 +102,10 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
     _passController = TextEditingController(text: widget.dbService.password);
     _useSsl = widget.dbService.sslMode != SslMode.disable;
     _credentialStorage = widget.credentialStorage ?? CredentialStorageService();
+    if (widget.initialError != null && widget.initialError!.isNotEmpty) {
+      _testResult = widget.initialError;
+      _testSuccess = false;
+    }
     _loadRememberPasswordPreference();
   }
 
@@ -185,6 +191,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
   }
 
   Future<void> _testConnection() async {
+    if (_isTesting || _isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
     setState(() {
@@ -215,120 +222,132 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
   }
 
   Future<void> _saveAndConnect() async {
+    if (_isSaving || _isTesting) return;
     if (!_formKey.currentState!.validate()) return;
 
-    final host = _hostController.text.trim();
-    final portString = _portController.text.trim();
-    final database = _dbController.text.trim().isEmpty ? 'postgres' : _dbController.text.trim();
-    final username = _userController.text.trim();
-    final password = _passController.text;
-    final port = int.parse(portString);
+    setState(() {
+      _isSaving = true;
+      _testResult = null;
+    });
 
-    // Temporary service for validation
-    final factory = widget.databaseServiceFactory ?? DatabaseService.new;
-    final tempService = factory(
-      host: host,
-      port: port,
-      database: database,
-      username: username,
-      password: password,
-      sslMode: _useSsl ? .require : .disable,
-    );
+    try {
+      final host = _hostController.text.trim();
+      final portString = _portController.text.trim();
+      final database = _dbController.text.trim().isEmpty ? 'postgres' : _dbController.text.trim();
+      final username = _userController.text.trim();
+      final password = _passController.text;
+      final port = int.parse(portString);
 
-    final error = await tempService.testConnection();
-    if (error != null) {
-      await tempService.close();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Cannot connect: $error')),
+      // Temporary service for validation
+      final factory = widget.databaseServiceFactory ?? DatabaseService.new;
+      final tempService = factory(
+        host: host,
+        port: port,
+        database: database,
+        username: username,
+        password: password,
+        sslMode: _useSsl ? .require : .disable,
       );
-      return;
-    }
 
-    // Security check: Check if superuser
-    final isSuper = await tempService.isCurrentUserSuperuser();
-    if (isSuper) {
-      if (!mounted) {
+      final error = await tempService.testConnection();
+      if (error != null) {
         await tempService.close();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Cannot connect: $error')),
+        );
         return;
       }
-      final newCreds = await showDialog<Map<String, String>>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => CreateRoleAdminDialog(dbService: tempService),
-      );
+
+      // Security check: Check if superuser
+      final isSuper = await tempService.isCurrentUserSuperuser();
+      if (isSuper) {
+        if (!mounted) {
+          await tempService.close();
+          return;
+        }
+        final newCreds = await showDialog<Map<String, String>>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => CreateRoleAdminDialog(dbService: tempService),
+        );
+
+        await tempService.close();
+
+        if (newCreds != null) {
+          if (!mounted) return;
+          
+          // Show success screen with reminder
+          await showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) => const RoleAdminSuccessDialog(),
+          );
+
+          if (!mounted) return;
+
+          // Automatically pre-fill the form with new credentials
+          _userController.text = newCreds['user']!;
+          _passController.text = newCreds['pass']!;
+          
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Credentials updated. Please click Save & Connect.')),
+          );
+        }
+        return;
+      }
 
       await tempService.close();
 
-      if (newCreds != null) {
-        if (!mounted) return;
-        
-        // Show success screen with reminder
-        await showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => const RoleAdminSuccessDialog(),
-        );
+      // Standard save logic
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('db_host', host);
+      await prefs.setInt('db_port', port);
+      await prefs.setString('db_name', database);
+      final sslMode = _useSsl ? SslMode.require : SslMode.disable;
+      await prefs.setString('db_user', username);
+      await prefs.setBool('db_remember_pass', _rememberPassword);
+      await prefs.setInt('db_ssl_mode', sslMode.index);
 
-        if (!mounted) return;
-
-        // Automatically pre-fill the form with new credentials
-        _userController.text = newCreds['user']!;
-        _passController.text = newCreds['pass']!;
-        
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Credentials updated. Please click Save & Connect.')),
-        );
+      final profile = SavedConnectionProfile(
+        host: host,
+        port: port,
+        database: database,
+        username: username,
+        useSsl: _useSsl,
+        rememberPassword: _rememberPassword,
+      );
+      _savedConnections.removeWhere((p) => p.key == profile.key);
+      _savedConnections.insert(0, profile);
+      if (_savedConnections.length > _maxSavedConnections) {
+        _savedConnections = _savedConnections.sublist(0, _maxSavedConnections);
       }
-      return;
-    }
+      await prefs.setStringList(
+        savedConnectionsPrefKey,
+        _savedConnections.map((p) => jsonEncode(p.toJson())).toList(),
+      );
 
-    await tempService.close();
+      if (_rememberPassword) {
+        await _credentialStorage.savePassword(password, connectionKey: profile.key);
+      } else {
+        await _credentialStorage.deletePassword(connectionKey: profile.key);
+      }
 
-    // Standard save logic
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('db_host', host);
-    await prefs.setInt('db_port', port);
-    await prefs.setString('db_name', database);
-    final sslMode = _useSsl ? SslMode.require : SslMode.disable;
-    await prefs.setString('db_user', username);
-    await prefs.setBool('db_remember_pass', _rememberPassword);
-    await prefs.setInt('db_ssl_mode', sslMode.index);
+      widget.dbService.host = host;
+      widget.dbService.port = port;
+      widget.dbService.database = database;
+      widget.dbService.username = username;
+      widget.dbService.password = password;
+      widget.dbService.sslMode = sslMode;
+      await widget.dbService.resetConnection(force: true);
 
-    final profile = SavedConnectionProfile(
-      host: host,
-      port: port,
-      database: database,
-      username: username,
-      useSsl: _useSsl,
-      rememberPassword: _rememberPassword,
-    );
-    _savedConnections.removeWhere((p) => p.key == profile.key);
-    _savedConnections.insert(0, profile);
-    if (_savedConnections.length > _maxSavedConnections) {
-      _savedConnections = _savedConnections.sublist(0, _maxSavedConnections);
-    }
-    await prefs.setStringList(
-      savedConnectionsPrefKey,
-      _savedConnections.map((p) => jsonEncode(p.toJson())).toList(),
-    );
-
-    if (_rememberPassword) {
-      await _credentialStorage.savePassword(password, connectionKey: profile.key);
-    } else {
-      await _credentialStorage.deletePassword(connectionKey: profile.key);
-    }
-
-    widget.dbService.host = host;
-    widget.dbService.port = port;
-    widget.dbService.database = database;
-    widget.dbService.username = username;
-    widget.dbService.password = password;
-    widget.dbService.sslMode = sslMode;
-    widget.dbService.resetCache();
-
-    if (mounted) {
-      Navigator.of(context).pop(true);
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
     }
   }
 
@@ -531,7 +550,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
                           child: SizedBox(
                             height: 48,
                             child: OutlinedButton.icon(
-                              onPressed: _isTesting ? null : _testConnection,
+                              onPressed: (_isTesting || _isSaving) ? null : _testConnection,
                               icon: _isTesting
                                   ? const SizedBox(
                                       width: 20,
@@ -548,8 +567,14 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
                           child: SizedBox(
                             height: 48,
                             child: ElevatedButton.icon(
-                              onPressed: _saveAndConnect,
-                              icon: const Icon(Icons.save),
+                              onPressed: (_isSaving || _isTesting) ? null : _saveAndConnect,
+                              icon: _isSaving
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.save),
                               label: const Text('Save & Connect'),
                             ),
                           ),
@@ -563,7 +588,7 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
                         SizedBox(
                           height: 48,
                           child: OutlinedButton.icon(
-                            onPressed: _isTesting ? null : _testConnection,
+                            onPressed: (_isTesting || _isSaving) ? null : _testConnection,
                             icon: _isTesting
                                 ? const SizedBox(
                                     width: 20,
@@ -578,8 +603,14 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
                         SizedBox(
                           height: 48,
                           child: ElevatedButton.icon(
-                            onPressed: _saveAndConnect,
-                            icon: const Icon(Icons.save),
+                            onPressed: (_isSaving || _isTesting) ? null : _saveAndConnect,
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.save),
                             label: const Text('Save & Connect'),
                           ),
                         ),
