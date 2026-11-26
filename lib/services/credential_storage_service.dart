@@ -1,41 +1,24 @@
 import 'dart:developer' as developer;
-import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-
-/// Workaround subclass for flutter_secure_storage_darwin key naming mismatch
-/// where native Swift expects 'useDataProtectionKeyChain' while Dart sends 'usesDataProtectionKeychain'.
-class const AppMacOsOptions({
-  super.accountName,
-  super.accessibility = .first_unlock,
-  super.synchronizable,
-  super.useSecureEnclave,
-  super.usesDataProtectionKeychain = false,
-  super.groupId,
-}) extends MacOsOptions {
-  @override
-  Map<String, String> toMap() {
-    final map = super.toMap();
-    final value = map['usesDataProtectionKeychain'];
-    if (value != null) {
-      map['useDataProtectionKeyChain'] = value;
-      map['useDataProtectionKeychain'] = value;
-    }
-    if (map.containsKey('useSecureEnclave')) {
-      map['usesSecureEnclave'] = map['useSecureEnclave']!;
-    }
-    return map;
-  }
-}
 
 /// Service responsible for managing database credentials securely
 /// via the operating system's native keychain/credential manager.
 class CredentialStorageService({FlutterSecureStorage? storage}) {
   static const String _dbPassKey = 'db_pass';
-  static const MacOsOptions _macOsOptions = AppMacOsOptions();
+  static const String keychainServiceName = 'dev.dbroles.postgresql';
+
+  /// Uses macOS Data Protection Keychain strictly (`usesDataProtectionKeychain: true`)
+  /// with an app-scoped service name so macOS never shows the legacy "login" keychain
+  /// ACL password dialog.
+  static const MacOsOptions macOsOptions = MacOsOptions(
+    accountName: keychainServiceName,
+    accessibility: KeychainAccessibility.first_unlock,
+    usesDataProtectionKeychain: true,
+  );
 
   final FlutterSecureStorage _storage = storage ??
       const FlutterSecureStorage(
-        mOptions: _macOsOptions,
+        mOptions: macOsOptions,
       );
 
   /// Builds a canonical key for scoping credentials to a specific connection.
@@ -57,7 +40,7 @@ class CredentialStorageService({FlutterSecureStorage? storage}) {
       if (connectionKey != null && connectionKey.isNotEmpty) {
         final scopedValue = await _storage.read(
           key: _scopedKey(connectionKey),
-          mOptions: _macOsOptions,
+          mOptions: macOsOptions,
         );
         if (scopedValue != null && scopedValue.isNotEmpty) {
           return scopedValue;
@@ -66,7 +49,7 @@ class CredentialStorageService({FlutterSecureStorage? storage}) {
           return null;
         }
       }
-      final value = await _storage.read(key: _dbPassKey, mOptions: _macOsOptions);
+      final value = await _storage.read(key: _dbPassKey, mOptions: macOsOptions);
       if (value == null || value.isEmpty) {
         return null;
       }
@@ -80,12 +63,12 @@ class CredentialStorageService({FlutterSecureStorage? storage}) {
   /// Securely stores the database password.
   Future<void> savePassword(String password, {String? connectionKey}) async {
     try {
-      await _storage.write(key: _dbPassKey, value: password, mOptions: _macOsOptions);
+      await _storage.write(key: _dbPassKey, value: password, mOptions: macOsOptions);
       if (connectionKey != null && connectionKey.isNotEmpty) {
         await _storage.write(
           key: _scopedKey(connectionKey),
           value: password,
-          mOptions: _macOsOptions,
+          mOptions: macOsOptions,
         );
       }
     } catch (e, st) {
@@ -95,20 +78,7 @@ class CredentialStorageService({FlutterSecureStorage? storage}) {
 
   Future<void> _deleteSingleKey(String key) async {
     try {
-      await _storage.write(key: key, value: '', mOptions: _macOsOptions);
-    } catch (e, st) {
-      developer.log('Error clearing password in secure storage', error: e, stackTrace: st);
-    }
-
-    try {
-      await _storage.delete(key: key, mOptions: _macOsOptions);
-    } on PlatformException catch (e, st) {
-      if (e.code == '-34018' ||
-          e.details == -34018 ||
-          e.message?.contains('-34018') == true) {
-        return;
-      }
-      developer.log('Error deleting password from secure storage', error: e, stackTrace: st);
+      await _storage.delete(key: key, mOptions: macOsOptions);
     } catch (e, st) {
       developer.log('Error deleting password from secure storage', error: e, stackTrace: st);
     }

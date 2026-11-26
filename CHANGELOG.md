@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.2.1] - 2026-11-26
+
+### Fixed
+- **Eliminated macOS Keychain Password Prompts**:
+  - Migrated macOS credential storage strictly to Apple's **Data Protection Keychain** (`usesDataProtectionKeychain: true`) with an app-scoped service name (`dev.dbroles.postgresql`) and `keychain-access-groups` entitlements, eliminating legacy `login.keychain` password dialogs across first launch, saves, restarts, and updates.
+  - Removed pre-write empty-string workaround on credential deletion so opting out of password saving never creates a Keychain entry.
+- **Clean First-Launch Onboarding**:
+  - Fresh installs with no saved connection (`db_host` absent) skip Keychain reads and doomed `localhost:5432` connection attempts, opening Connection Settings directly.
+- **Stale Pool & Recreated-Role Reconnection**:
+  - Unconditionally closes and resets the connection pool (`resetConnection(force: true)`) on **Save & Connect** even when connection parameters are unchanged (e.g., after `DROP ROLE` + `CREATE ROLE` assigns a new OID).
+  - Fails fast and evicts poisoned sessions when `CURRENT_USER` no longer exists in `pg_catalog.pg_roles` or returns `unknown (OID=...)`, and displays the unwrapped error directly on Connection Settings instead of silently bouncing back.
+
+### Changed
+- **macOS Developer ID Release Pipeline**:
+  - Updated `.github/workflows/release.yml` to embed a macOS Developer ID provisioning profile (`MACOS_PROVISIONING_PROFILE`) and resolved Data Protection Keychain entitlements when signing and notarizing DMG/ZIP releases.
+
+---
+
 ## [1.2.0] - 2026-11-13
 
 ### Added

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:user_manager/main.dart';
 import 'package:user_manager/models/pg_role.dart';
 import 'package:user_manager/models/pg_user_group.dart';
+import 'package:user_manager/services/credential_storage_service.dart';
 import 'package:user_manager/views/connection_settings_page.dart';
 import 'package:user_manager/views/connection_status_bar.dart';
 import 'package:user_manager/views/create_user_dialog.dart';
@@ -14,6 +15,19 @@ import 'package:user_manager/views/role_manager_home.dart';
 import 'package:user_manager/views/user_list_widget.dart';
 
 import '../fakes/fake_database_service.dart';
+
+class _TrackingCredentialStorageService extends CredentialStorageService {
+  int getPasswordCalls = 0;
+
+  @override
+  Future<String?> getPassword({String? connectionKey, bool fallbackToDefault = true}) async {
+    getPasswordCalls++;
+    return super.getPassword(
+      connectionKey: connectionKey,
+      fallbackToDefault: fallbackToDefault,
+    );
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -250,6 +264,22 @@ void main() {
       // After retry, users are loaded successfully
       expect(find.byType(UserListWidget), findsOneWidget);
       expect(find.text('alice'), findsOneWidget);
+    });
+
+    testWidgets('fresh install without saved db_host skips Keychain read and opens ConnectionSettingsPage directly', (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final trackingStorage = _TrackingCredentialStorageService();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RoleManagerHome(credentialStorage: trackingStorage),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(trackingStorage.getPasswordCalls, 0);
+      expect(find.byType(ConnectionSettingsPage), findsOneWidget);
+      expect(find.text('Connection Settings'), findsOneWidget);
     });
   });
 

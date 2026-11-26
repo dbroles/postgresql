@@ -124,7 +124,8 @@ class _ConnectionSettingsPageState extends State<ConnectionSettingsPage> {
     }
 
     String? securePass;
-    if (remember && _passController.text.isEmpty) {
+    final hasSavedConnection = prefs.containsKey('db_host');
+    if (hasSavedConnection && remember && _passController.text.isEmpty) {
       final connKey = CredentialStorageService.connectionStorageKey(
         host: widget.dbService.host,
         port: widget.dbService.port,

@@ -10,6 +10,19 @@ import 'package:user_manager/views/create_role_admin_dialog.dart';
 
 import '../fakes/fake_database_service.dart';
 
+class _TrackingCredentialStorage extends CredentialStorageService {
+  int getPasswordCalls = 0;
+
+  @override
+  Future<String?> getPassword({String? connectionKey, bool fallbackToDefault = true}) async {
+    getPasswordCalls++;
+    return super.getPassword(
+      connectionKey: connectionKey,
+      fallbackToDefault: fallbackToDefault,
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -384,6 +397,23 @@ void main() {
       expect(errorFinder, findsOneWidget);
       final textWidget = tester.widget<Text>(errorFinder);
       expect(textWidget.style?.color, Colors.red);
+    });
+
+    testWidgets('fresh install without saved db_host does not read Keychain on ConnectionSettingsPage open', (WidgetTester tester) async {
+      final fakeDb = FakeDatabaseService(password: '');
+      final trackingStorage = _TrackingCredentialStorage();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ConnectionSettingsPage(
+            dbService: fakeDb,
+            credentialStorage: trackingStorage,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(trackingStorage.getPasswordCalls, 0);
     });
   });
 

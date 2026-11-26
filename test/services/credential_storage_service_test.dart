@@ -2,6 +2,80 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:user_manager/services/credential_storage_service.dart';
 
+class _RecordingSecureStorage extends FlutterSecureStorage {
+  int writeCalls = 0;
+  int deleteCalls = 0;
+  int readCalls = 0;
+
+  @override
+  Future<void> write({
+    required String key,
+    required String? value,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    writeCalls++;
+    await super.write(
+      key: key,
+      value: value,
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+      wOptions: wOptions,
+    );
+  }
+
+  @override
+  Future<void> delete({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    deleteCalls++;
+    await super.delete(
+      key: key,
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+      wOptions: wOptions,
+    );
+  }
+
+  @override
+  Future<String?> read({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    readCalls++;
+    return super.read(
+      key: key,
+      iOptions: iOptions,
+      aOptions: aOptions,
+      lOptions: lOptions,
+      webOptions: webOptions,
+      mOptions: mOptions,
+      wOptions: wOptions,
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -23,12 +97,17 @@ void main() {
       expect(pass, 'my_super_secret_pw');
     });
 
-    test('deletePassword removes the stored password', () async {
-      final service = CredentialStorageService();
+    test('deletePassword removes the stored password without pre-writing empty string', () async {
+      final recordingStorage = _RecordingSecureStorage();
+      final service = CredentialStorageService(storage: recordingStorage);
       await service.savePassword('temporary_pw');
       expect(await service.getPassword(), 'temporary_pw');
 
+      final writesBeforeDelete = recordingStorage.writeCalls;
       await service.deletePassword();
+
+      expect(recordingStorage.writeCalls, writesBeforeDelete);
+      expect(recordingStorage.deleteCalls, 1);
       expect(await service.getPassword(), isNull);
     });
 
@@ -38,12 +117,13 @@ void main() {
       expect(await service.getPassword(), isNull);
     });
 
-    test('AppMacOsOptions outputs legacy and modern key names for Swift compatibility', () {
-      const options = AppMacOsOptions();
+    test('macOsOptions enforces Data Protection Keychain with app-scoped service name', () {
+      const options = CredentialStorageService.macOsOptions;
       final map = options.toMap();
-      expect(map['usesDataProtectionKeychain'], 'false');
-      expect(map['useDataProtectionKeyChain'], 'false');
-      expect(map['useDataProtectionKeychain'], 'false');
+      expect(options.usesDataProtectionKeychain, isTrue);
+      expect(options.accountName, 'dev.dbroles.postgresql');
+      expect(map['usesDataProtectionKeychain'], 'true');
+      expect(map['accountName'], 'dev.dbroles.postgresql');
     });
   });
 }

@@ -68,7 +68,18 @@ jobs:
           p12-password: ${{ secrets.MACOS_CERTIFICATE_PWD }}
 
       - name: Build macOS release
-        run: flutter build macos --release
+        run: |
+          flutter build macos --release --config-only
+          xcodebuild \
+            -workspace macos/Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -derivedDataPath build/macos \
+            -destination 'generic/platform=macOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
 
       - name: Sign, Package, and Notarize macOS DMG and ZIP
         env:
@@ -76,6 +87,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
         run: |
           brew install create-dmg
           mkdir -p build/installer
@@ -85,6 +97,36 @@ jobs:
           ZIP_PATH="build/installer/user-manager-macos-app.zip"
 
           if [ -n "$SIGNING_IDENTITY" ]; then
+            if [ -z "$MACOS_PROVISIONING_PROFILE" ] || [ -z "$APPLE_TEAM_ID" ]; then
+              echo "::error::MACOS_PROVISIONING_PROFILE and APPLE_TEAM_ID secrets are required to sign macOS Data Protection Keychain entitlements."
+              exit 1
+            fi
+
+            echo "Embedding Developer ID provisioning profile..."
+            echo "$MACOS_PROVISIONING_PROFILE" | base64 --decode > "$APP_PATH/Contents/embedded.provisionprofile"
+
+            RESOLVED_ENTITLEMENTS="build/installer/Release.resolved.entitlements"
+            cat > "$RESOLVED_ENTITLEMENTS" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>com.apple.security.app-sandbox</key>
+          	<true/>
+          	<key>com.apple.security.network.client</key>
+          	<true/>
+          	<key>com.apple.application-identifier</key>
+          	<string>${APPLE_TEAM_ID}.dev.dbroles.postgresql</string>
+          	<key>com.apple.developer.team-identifier</key>
+          	<string>${APPLE_TEAM_ID}</string>
+          	<key>keychain-access-groups</key>
+          	<array>
+          		<string>${APPLE_TEAM_ID}.dev.dbroles.postgresql</string>
+          	</array>
+          </dict>
+          </plist>
+          EOF
+
             echo "Signing nested frameworks and dylibs..."
             find "$APP_PATH/Contents/Frameworks" -name "*.dylib" -o -name "*.framework" | while read -r item; do
               codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$item"
@@ -92,10 +134,11 @@ jobs:
 
             echo "Signing application bundle..."
             codesign --force --options runtime --timestamp \
-              --entitlements macos/Runner/Release.entitlements \
+              --entitlements "$RESOLVED_ENTITLEMENTS" \
               --sign "$SIGNING_IDENTITY" "$APP_PATH"
 
             codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+            codesign -d --entitlements - "$APP_PATH"
           else
             echo "::warning::MACOS_SIGNING_IDENTITY secret is not set. Building unsigned package."
           fi

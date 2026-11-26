@@ -228,6 +228,7 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
 
   Future<void> _loadSettingsAndData() async {
     final prefs = await SharedPreferences.getInstance();
+    final hasSavedConnection = prefs.containsKey('db_host');
     
     // Load Connection Settings
     _dbService.host = prefs.getString('db_host') ?? 'localhost';
@@ -236,7 +237,7 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
     _dbService.username = prefs.getString('db_user') ?? 'dbroles';
 
     final rememberPass = prefs.getBool('db_remember_pass') ?? true;
-    if (rememberPass) {
+    if (hasSavedConnection && rememberPass) {
       final connKey = CredentialStorageService.connectionStorageKey(
         host: _dbService.host,
         port: _dbService.port,
@@ -259,6 +260,7 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
     };
     appThemeModeNotifier.value = themeMode;
 
+    if (!mounted) return;
     setState(() {
       _showDescriptions = prefs.getBool('showDescriptions') ?? true;
       _showFilters = prefs.getBool('showFilters') ?? false;
@@ -268,6 +270,12 @@ class _RoleManagerHomeState extends State<RoleManagerHome> {
           prefs.getStringList('savedRoleCategoryTemplates') ??
           [];
     });
+
+    if (!hasSavedConnection && widget.dbService == null) {
+      setState(() => _isLoading = false);
+      await _openConnectionSettings();
+      return;
+    }
     
     await _loadInitialData();
   }
